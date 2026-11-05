@@ -2,6 +2,7 @@
 
 import type { Role } from "@tekinsof/core/auth/permissions";
 import { getDb } from "@tekinsof/core/db/client";
+import { type ReassignSummary, reassignPortfolio } from "@tekinsof/core/leads/reassign";
 import type { Result } from "@tekinsof/core/result";
 import {
   deactivateUser,
@@ -49,5 +50,19 @@ export async function toggleActiveAction(input: {
     ? await reactivateUser(getDb(), actor.data, { userId: input.userId })
     : await deactivateUser(getDb(), actor.data, { userId: input.userId });
   if (result.ok) revalidatePath(PATH);
+  return result;
+}
+
+export async function reassignPortfolioAction(input: {
+  fromUserId: string;
+  toUserId: string;
+}): Promise<Result<ReassignSummary>> {
+  const actor = await authorize("leads.assign");
+  if (!actor.ok) return actor;
+  const result = await reassignPortfolio(getDb(), actor.data, input);
+  if (result.ok) {
+    revalidatePath(PATH);
+    revalidatePath("/leads");
+  }
   return result;
 }

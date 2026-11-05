@@ -1,4 +1,5 @@
 import { handleLeadCreated } from "@tekinsof/core/automation/lead-created";
+import { handleLeadReassigned } from "@tekinsof/core/automation/lead-reassigned";
 import {
   activityReminderSweep,
   entraSync,
@@ -41,6 +42,12 @@ const leadCreated = inngest.createFunction(
     step.run("handle-lead-created", () =>
       handleLeadCreated(getDb(), deps(), (event.data as { leadId: string }).leadId),
     ),
+);
+
+const leadReassigned = inngest.createFunction(
+  { id: "lead-reassigned", triggers: [{ event: "lead/reassigned" }], retries: 4 },
+  async ({ event, step }) =>
+    step.run("handle-lead-reassigned", () => handleLeadReassigned(getDb(), deps(), event.data)),
 );
 
 // Cron schedules are UTC; Lima is UTC−05:00.
@@ -149,6 +156,7 @@ const approvalRequested = inngest.createFunction(
 
 export const functions = [
   leadCreated,
+  leadReassigned,
   sla,
   reminders,
   quoteExpiry,

@@ -1,16 +1,18 @@
 import { can } from "@tekinsof/core/auth/permissions";
 import { getDb } from "@tekinsof/core/db/client";
-import { activityTypes, addActivity, completeActivity } from "@tekinsof/core/leads/activities";
-import { changeLeadStatus, getLead } from "@tekinsof/core/leads/leads";
+import { activityTypes } from "@tekinsof/core/leads/activities";
+import { getLead } from "@tekinsof/core/leads/leads";
 import { listLeadScores } from "@tekinsof/core/scoring/lead-scoring";
 import type { ScoreReason } from "@tekinsof/core/scoring/rules";
+import { listUsers } from "@tekinsof/core/users/users";
 import type { Metadata } from "next";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { ReassignForm } from "@/components/leads/reassign-form";
 import { GradeBadge, ScoreCard } from "@/components/scoring/score-card";
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Textarea } from "@/components/ui";
-import { authorize, requirePermissionPage } from "@/lib/actor";
-import { qualifyLead } from "./actions";
+import { requirePermissionPage } from "@/lib/actor";
+import { changeStatus, finishActivity, logActivity, qualifyLead, reassignLead } from "./actions";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -55,63 +57,6 @@ const dateTime = new Intl.DateTimeFormat("es-PE", {
 type Params = Promise<{ id: string }>;
 type SearchParams = Promise<Record<string, string | undefined>>;
 
-function str(formData: FormData, name: string): string {
-  return String(formData.get(name) ?? "");
-}
-
-function back(id: string, params: Record<string, string>): never {
-  redirect(`/leads/${id}?${new URLSearchParams(params).toString()}`);
-}
-
-function failure(id: string, error: { message: string; fields?: Record<string, string> }): never {
-  const params: Record<string, string> = { error: error.message };
-  for (const [field, message] of Object.entries(error.fields ?? {})) params[`e_${field}`] = message;
-  back(id, params);
-}
-
-async function changeStatus(formData: FormData) {
-  "use server";
-  const leadId = str(formData, "leadId");
-  const actor = await authorize("leads.read");
-  if (!actor.ok) failure(leadId, actor.error);
-  const to = str(formData, "to") as Parameters<typeof changeLeadStatus>[2]["to"];
-  const result = await changeLeadStatus(getDb(), actor.data, {
-    leadId,
-    to,
-    reason: str(formData, "reason"),
-  });
-  if (!result.ok) failure(leadId, result.error);
-  back(leadId, { ok: "Estado actualizado" });
-}
-
-async function logActivity(formData: FormData) {
-  "use server";
-  const leadId = str(formData, "leadId");
-  const actor = await authorize("leads.read");
-  if (!actor.ok) failure(leadId, actor.error);
-  const due = str(formData, "dueAt");
-  const result = await addActivity(getDb(), actor.data, {
-    leadId,
-    type: str(formData, "type") as (typeof activityTypes)[number],
-    subject: str(formData, "subject"),
-    notes: str(formData, "notes"),
-    // <input type="datetime-local"> has no zone: it is Lima wall time (UTC−05:00, no DST).
-    dueAt: due ? `${due}:00-05:00` : undefined,
-  });
-  if (!result.ok) failure(leadId, result.error);
-  back(leadId, { ok: "Actividad registrada" });
-}
-
-async function finishActivity(formData: FormData) {
-  "use server";
-  const leadId = str(formData, "leadId");
-  const actor = await authorize("leads.read");
-  if (!actor.ok) failure(leadId, actor.error);
-  const result = await completeActivity(getDb(), actor.data, str(formData, "activityId"));
-  if (!result.ok) failure(leadId, result.error);
-  back(leadId, { ok: "Actividad completada" });
-}
-
 function Item({ term, children }: { term: string; children: ReactNode }) {
   return (
     <div>
@@ -133,7 +78,11 @@ export default async function LeadPage({
   const query = await searchParams;
   const lead = await getLead(getDb(), id);
   if (!lead) notFound();
-  const [latestScore] = await listLeadScores(getDb(), lead.id);
+  const canAssign = can(actor, "leads.assign");
+  const [[latestScore], users] = await Promise.all([
+    listLeadScores(getDb(), lead.id),
+    canAssign ? listUsers(getDb()) : Promise.resolve([]),
+  ]);
   const canEdit = can(actor, "leads.update_own", { ownerId: lead.ownerId });
   const options = (nextStatuses[lead.status] ?? []).filter(
     (status) => status !== "nuevo" || can(actor, "leads.update_any"),
@@ -196,6 +145,22 @@ export default async function LeadPage({
           </dl>
         </Card>
       </div>
+
+      {canAssign && lead.status !== "descartado" ? (
+        <Card title="Reasignar lead">
+          <p className="mb-4 text-sm text-fg-muted">
+            Sus oportunidades abiertas y cotizaciones aún no enviadas pasan al nuevo dueño, que
+            recibe un aviso por correo.
+          </p>
+          <ReassignForm
+            action={reassignLead}
+            users={users}
+            currentOwnerId={lead.ownerId}
+            leadId={lead.id}
+            error={query.e_toUserId}
+          />
+        </Card>
+      ) : null}
 
       <ScoreCard
         lead={lead}

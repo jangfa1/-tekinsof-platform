@@ -1,5 +1,6 @@
 import { roles } from "@tekinsof/core/auth/permissions";
 import { getDb } from "@tekinsof/core/db/client";
+import { countPortfolio } from "@tekinsof/core/leads/reassign";
 import {
   type InvitationRow,
   listPendingInvitations,
@@ -8,9 +9,15 @@ import {
 } from "@tekinsof/core/users/users";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { PortfolioCard, portfolioText } from "@/components/leads/portfolio-form";
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Table } from "@/components/ui";
 import { requirePermissionPage } from "@/lib/actor";
-import { inviteAction, setRoleAction, toggleActiveAction } from "./actions";
+import {
+  inviteAction,
+  reassignPortfolioAction,
+  setRoleAction,
+  toggleActiveAction,
+} from "./actions";
 
 export const metadata: Metadata = { title: "Usuarios" };
 
@@ -28,7 +35,13 @@ const dateFormat = new Intl.DateTimeFormat("es-PE", {
   dateStyle: "medium",
 });
 
-type SearchParams = Promise<{ error?: string; email?: string; field?: string; ok?: string }>;
+type SearchParams = Promise<{
+  error?: string;
+  email?: string;
+  field?: string;
+  ok?: string;
+  e_toUserId?: string;
+}>;
 
 // Each form posts to a server action; the outcome comes back through the URL so the page stays
 // a server component and works without JavaScript.
@@ -63,11 +76,30 @@ async function toggleActive(formData: FormData) {
   back(result.ok ? { ok: "Usuario actualizado" } : { error: result.error.message });
 }
 
+async function reassignCartera(formData: FormData) {
+  "use server";
+  const result = await reassignPortfolioAction({
+    fromUserId: String(formData.get("fromUserId") ?? ""),
+    toUserId: String(formData.get("toUserId") ?? ""),
+  });
+  if (!result.ok) {
+    const field = result.error.fields?.toUserId;
+    back(field ? { e_toUserId: field } : { error: result.error.message });
+  }
+  const { leads, opportunities } = result.data;
+  back({ ok: `Cartera reasignada: ${leads} leads y ${opportunities} oportunidades` });
+}
+
 export default async function UsersPage({ searchParams }: { searchParams: SearchParams }) {
   await requirePermissionPage("users.manage");
   const params = await searchParams;
   const db = getDb();
   const [users, invitations] = await Promise.all([listUsers(db), listPendingInvitations(db)]);
+  const portfolios = Object.fromEntries(
+    await Promise.all(
+      users.map(async (user) => [user.id, await countPortfolio(db, user.id)] as const),
+    ),
+  );
 
   return (
     <div className="space-y-8">
@@ -168,6 +200,11 @@ export default async function UsersPage({ searchParams }: { searchParams: Search
                 row.isActive ? <Badge tone="success">Sí</Badge> : <Badge tone="danger">No</Badge>,
             },
             {
+              key: "portfolio",
+              label: "Cartera",
+              render: (row) => portfolioText(portfolios[row.id]),
+            },
+            {
               key: "receivesLeads",
               label: "Recibe leads",
               render: (row) => (row.role === "ventas" && row.receivesLeads ? "Sí" : "No"),
@@ -188,6 +225,13 @@ export default async function UsersPage({ searchParams }: { searchParams: Search
           ]}
         />
       </section>
+
+      <PortfolioCard
+        action={reassignCartera}
+        users={users}
+        portfolios={portfolios}
+        error={params.e_toUserId}
+      />
     </div>
   );
 }

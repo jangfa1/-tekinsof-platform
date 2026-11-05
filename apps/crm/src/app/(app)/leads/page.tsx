@@ -1,12 +1,16 @@
+import { can } from "@tekinsof/core/auth/permissions";
 import { getDb } from "@tekinsof/core/db/client";
 import { type LeadFilters, listLeads } from "@tekinsof/core/leads/leads";
 import { leadStatuses } from "@tekinsof/core/leads/schemas";
 import { grades } from "@tekinsof/core/scoring/options";
+import { listUsers } from "@tekinsof/core/users/users";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { assignees, ReassignForm } from "@/components/leads/reassign-form";
 import { GradeBadge, gradeLabels } from "@/components/scoring/score-card";
 import { Badge, Button, EmptyState, Pagination, Select, Table } from "@/components/ui";
 import { requirePermissionPage } from "@/lib/actor";
+import { reassignSelected } from "./actions";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -48,22 +52,55 @@ type SearchParams = Promise<{
   origen?: string;
   grado?: string;
   page?: string;
+  ok?: string;
+  error?: string;
+  e_toUserId?: string;
 }>;
 
 type LeadRow = Awaited<ReturnType<typeof listLeads>>["rows"][number];
+
+// Checked rows join the bulk form above the table through form="reasignar".
+const selectColumn = {
+  key: "select",
+  label: "Elegir",
+  render: (row: LeadRow) => (
+    <label className="inline-flex min-h-9 min-w-9 items-center justify-center">
+      <input type="checkbox" name="leadIds" value={row.id} form="reasignar" className="size-4" />
+      <span className="sr-only">Elegir {row.fullName}</span>
+    </label>
+  ),
+};
 
 export default async function LeadsPage({ searchParams }: { searchParams: SearchParams }) {
   const actor = await requirePermissionPage("leads.read");
   const params = await searchParams;
   const page = Number(params.page) || 1;
+  const canAssign = can(actor, "leads.assign");
+  const users = canAssign ? await listUsers(getDb()) : [];
+  const owners = assignees(users);
+  const ownerFilter =
+    params.dueno === "mios"
+      ? actor.id
+      : owners.some((user) => user.id === params.dueno)
+        ? params.dueno
+        : undefined;
   const filters: LeadFilters = {
     status: leadStatuses.includes(params.estado as never) ? params.estado : undefined,
-    ownerId: params.dueno === "mios" ? actor.id : undefined,
+    ownerId: ownerFilter,
     source: params.origen && params.origen in sourceLabels ? params.origen : undefined,
     grade: grades.includes(params.grado as never) ? params.grado : undefined,
     page,
   };
   const { rows, pageCount } = await listLeads(getDb(), filters);
+  const backQuery = new URLSearchParams(
+    Object.entries({
+      estado: params.estado,
+      dueno: params.dueno,
+      origen: params.origen,
+      grado: params.grado,
+      page: params.page,
+    }).filter((entry): entry is [string, string] => Boolean(entry[1])),
+  ).toString();
   const filtered = Boolean(filters.status || filters.ownerId || filters.source || filters.grade);
 
   return (
@@ -99,6 +136,11 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
           <Select id="dueno" name="dueno" defaultValue={params.dueno ?? "todos"}>
             <option value="todos">Todos</option>
             <option value="mios">Mis leads</option>
+            {owners.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.name}
+              </option>
+            ))}
           </Select>
         </div>
         <div>
@@ -132,6 +174,30 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
         </Button>
       </form>
 
+      <div aria-live="polite">
+        {params.ok ? (
+          <p role="status" className="text-sm text-success">
+            {params.ok}
+          </p>
+        ) : null}
+        {params.error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {params.error}
+          </p>
+        ) : null}
+      </div>
+
+      {canAssign && rows.length > 0 ? (
+        <ReassignForm
+          action={reassignSelected}
+          users={users}
+          error={params.e_toUserId}
+          label="Reasignar seleccionados a"
+          submitLabel="Reasignar seleccionados"
+          hidden={{ back: backQuery }}
+        />
+      ) : null}
+
       {rows.length === 0 ? (
         <EmptyState
           title={filtered ? "Ningún lead coincide con los filtros" : "Aún no hay leads"}
@@ -143,6 +209,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
           rows={rows}
           rowKey={(row) => row.id}
           columns={[
+            ...(canAssign ? [selectColumn] : []),
             {
               key: "name",
               label: "Nombre",
