@@ -69,6 +69,8 @@ describe("shareQuoteByWhatsapp", () => {
     const text = decodeURIComponent(result.data.url.split("text=")[1] ?? "");
     expect(text).toContain("Hola Ana Torres");
     expect(text).toContain("S/ 1,180.00");
+    expect(text).toContain("Xiomara Guia");
+    expect(text).not.toContain("Vendedora");
     const [row] = await db.select().from(quotes).where(eq(quotes.id, id));
     expect(row?.status).toBe("enviada");
     expect(row?.sentAt).not.toBeNull();

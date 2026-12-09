@@ -2,10 +2,11 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { writeAudit } from "../audit/audit.ts";
 import { company } from "../company.ts";
 import type { DbOrTx } from "../db/client.ts";
-import { campaigns, leads, users } from "../db/schema.ts";
+import { campaigns, leads, services, users } from "../db/schema.ts";
 import { escapeHtml, type Mailer } from "../integrations/graph.ts";
 import { err, ok, type Result } from "../result.ts";
 import { scoreAndStore } from "../scoring/lead-scoring.ts";
+import { leadAckSubject, renderLeadAckEmail } from "./lead-ack-email.ts";
 
 export type LeadCreatedDeps = {
   mailer: Mailer;
@@ -27,7 +28,7 @@ const sourceLabels: Record<string, string> = {
 };
 
 // Picks the next owner by rotation: the active seller who received a lead longest ago (never
-// first); with no seller available, the first active Gerencia user.
+// first); with no seller available, an active Gerencia user — the commercial contact if she is one.
 async function pickOwner(tx: DbOrTx): Promise<Owner | undefined> {
   const columns = { id: users.id, name: users.name, email: users.email, role: users.role };
   const [seller] = await tx
@@ -38,11 +39,15 @@ async function pickOwner(tx: DbOrTx): Promise<Owner | undefined> {
     .limit(1)
     .for("update");
   if (seller) return seller;
+  // Among managers, the company's commercial contact comes first: she is the one clients reply to.
   const [manager] = await tx
     .select(columns)
     .from(users)
     .where(and(eq(users.role, "gerencia"), eq(users.isActive, true)))
-    .orderBy(asc(users.createdAt))
+    .orderBy(
+      sql`(lower(${users.email}) = ${company.commercialContact.email.toLowerCase()}) desc`,
+      asc(users.createdAt),
+    )
     .limit(1);
   return manager;
 }
@@ -90,10 +95,14 @@ export async function handleLeadCreated(
       source: leads.source,
       serviceInterest: leads.serviceInterest,
       utmCampaign: leads.utmCampaign,
+      companyName: leads.companyName,
+      message: leads.message,
       campaignName: campaigns.name,
+      serviceName: services.name,
     })
     .from(leads)
     .leftJoin(campaigns, eq(leads.campaignId, campaigns.id))
+    .leftJoin(services, eq(leads.serviceInterest, services.slug))
     .where(eq(leads.id, leadId));
   if (!lead) return ok({ ownerId, notified: false, acknowledged: false });
 
@@ -117,17 +126,18 @@ export async function handleLeadCreated(
 
   let acknowledged = false;
   if (lead.email && (lead.source === "web_form" || lead.source === "landing")) {
+    // Clients only ever see the company's commercial contact, whoever owns the lead.
     const ack = await deps.mailer.send({
-      from: owner.role === "ventas" ? owner.email : deps.systemSender,
+      from: company.commercialContact.email,
       to: [lead.email],
-      replyTo: owner.email,
-      subject: "Recibimos tu consulta — Tekinsof",
-      html: [
-        `<p>Hola ${escapeHtml(lead.fullName)}:</p>`,
-        "<p>Gracias por escribirnos. Recibimos tu consulta y te contactaremos en menos de 4 horas laborables.</p>",
-        `<p>Si prefieres, escríbenos por WhatsApp al ${company.phone}.</p>`,
-        `<p>Saludos,<br>${escapeHtml(owner.name)}<br>Tekinsof Consulting</p>`,
-      ].join(""),
+      replyTo: company.commercialContact.email,
+      subject: leadAckSubject,
+      html: renderLeadAckEmail({
+        fullName: lead.fullName,
+        serviceName: lead.serviceName ?? lead.serviceInterest,
+        companyName: lead.companyName,
+        message: lead.message,
+      }),
     });
     acknowledged = ack.ok;
   }

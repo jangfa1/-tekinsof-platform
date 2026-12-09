@@ -1,5 +1,6 @@
 import { View } from "@react-pdf/renderer";
 import { createElement as h, type ReactElement } from "react";
+import { company } from "../../company.ts";
 import { VALIDITY_DAYS } from "../quotes.ts";
 import {
   color,
@@ -107,7 +108,9 @@ function signatureRow(label: string, value: string | null | undefined): ReactEle
 }
 
 export function signature(data: QuotePdfData): ReactElement {
-  const { owner, issuer } = data;
+  // Signed by the company's commercial contact, never by the quote owner (company.ts).
+  const { issuer } = data;
+  const contact = company.commercialContact;
   return h(
     View,
     { wrap: false, style: { marginTop: 28 } },
@@ -116,11 +119,11 @@ export function signature(data: QuotePdfData): ReactElement {
     h(
       View,
       { style: { marginTop: 6 } },
-      signatureRow("Nombre", owner?.name ?? issuer.legalName),
-      signatureRow("Cargo", owner?.jobTitle ?? "Ejecutivo comercial"),
+      signatureRow("Nombre", contact.name),
+      signatureRow("Cargo", contact.title),
       signatureRow("Empresa", issuer.legalName),
-      signatureRow("Correo", owner?.email ?? issuer.email),
-      signatureRow("Teléfono", owner?.phone ?? issuer.phone),
+      signatureRow("Correo", contact.email),
+      signatureRow("Teléfono", issuer.phone),
     ),
   );
 }

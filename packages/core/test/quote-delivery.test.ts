@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+﻿import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Actor } from "../src/auth/permissions.ts";
 import { createTestDb, type Db } from "../src/db/client.ts";
@@ -75,13 +75,15 @@ describe("sendQuote", () => {
     expect(mailer.outbox.length).toBe(before);
   });
 
-  it("una aprobada sale del buzón del dueño con el PDF y queda enviada", async () => {
+  it("una aprobada sale del buzón de Xiomara Guia con el PDF y queda enviada", async () => {
     const id = await quote("0");
     const result = await sendQuote(db, { store, mailer }, seller, id);
     expect(result.ok && result.data.to).toBe("ana@cliente.pe");
     const message = mailer.outbox.at(-1);
-    expect(message?.from).toBe(seller.email);
-    expect(message?.replyTo).toBe(seller.email);
+    expect(message?.from).toBe("xguia@tekinsof.com");
+    expect(message?.replyTo).toBe("xguia@tekinsof.com");
+    expect(message?.html).toContain("Xiomara Guia");
+    expect(message?.html).not.toContain("Vendedora");
     expect(message?.attachments?.[0]?.name).toMatch(/^CT-2031-\d{5}-v1\.pdf$/);
     expect(message?.attachments?.[0]?.contentType).toBe("application/pdf");
 

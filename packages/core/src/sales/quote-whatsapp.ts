@@ -1,5 +1,6 @@
 import { writeAudit } from "../audit/audit.ts";
 import { type Actor, can } from "../auth/permissions.ts";
+import { company } from "../company.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { err, ok, type Result } from "../result.ts";
 import type { FileStore } from "../storage/files.ts";
@@ -65,7 +66,8 @@ export async function shareQuoteByWhatsapp(
     `${greeting}, le saludamos de Tekinsof Consulting.`,
     `Le adjuntamos la cotización ${quote.number} (versión ${quote.version}) por un total de ${symbol} ${formatAmount(quote.totalCents)}, IGV incluido.`,
     "Quedamos atentos a sus comentarios.",
-    quote.owner?.name ?? "",
+    // Signed by the company's commercial contact, never by the quote owner.
+    `${company.commercialContact.name}\n${company.commercialContact.title} · ${company.legalName}`,
   ]
     .filter(Boolean)
     .join("\n\n");

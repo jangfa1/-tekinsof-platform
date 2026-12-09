@@ -68,7 +68,8 @@ const quoteExpiry = inngest.createFunction(
 );
 
 const outboxFlush = inngest.createFunction(
-  { id: "outbox-flush", triggers: [{ cron: "* * * * *" }] },
+  // Every 2 minutes keeps the whole CRM inside Inngest's free monthly quota (≈34k runs).
+  { id: "outbox-flush", triggers: [{ cron: "*/2 * * * *" }] },
   async ({ step }) =>
     step.run("outbox-flush", () =>
       flushOutbox(

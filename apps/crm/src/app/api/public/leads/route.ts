@@ -42,13 +42,27 @@ async function verifyTurnstile(secret: string, token: string, ip: string | null)
   }
 }
 
-export function OPTIONS() {
-  return new Response(null, { status: 204, headers: corsHeaders(getEnv().SITE_ORIGIN) });
+// SITE_ORIGIN may list several comma-separated origins (e.g. during a domain move, or apex + www).
+// CORS echoes the caller's origin only when it is on the list; otherwise the first one.
+function allowedOrigin(request: Request): { origin: string; allowed: boolean } {
+  const list = getEnv()
+    .SITE_ORIGIN.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const origin = request.headers.get("origin") ?? "";
+  return list.includes(origin)
+    ? { origin, allowed: true }
+    : { origin: list[0] ?? "", allowed: false };
+}
+
+export function OPTIONS(request: Request) {
+  return new Response(null, { status: 204, headers: corsHeaders(allowedOrigin(request).origin) });
 }
 
 export async function POST(request: Request) {
-  const { SITE_ORIGIN, TURNSTILE_SECRET_KEY } = getEnv();
-  if (request.headers.get("origin") !== SITE_ORIGIN) {
+  const { TURNSTILE_SECRET_KEY } = getEnv();
+  const { origin: SITE_ORIGIN, allowed } = allowedOrigin(request);
+  if (!allowed) {
     return respond(err("ORIGIN_NOT_ALLOWED", "Origen no permitido"), SITE_ORIGIN);
   }
 

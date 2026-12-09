@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+﻿import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handleLeadCreated, type LeadCreatedDeps } from "../src/automation/lead-created.ts";
 import { createTestDb, type Db } from "../src/db/client.ts";
@@ -86,10 +86,16 @@ describe("handleLeadCreated", () => {
     expect(mailer.outbox.length).toBe(before);
   });
 
-  it("el acuse sale del buzón de A hacia el prospecto", async () => {
+  it("el acuse al prospecto sale de Xiomara Guia, no del dueño del lead", async () => {
     const ack = mailer.outbox.find((m) => m.to.includes("uno@prospecto.pe"));
-    expect(ack?.from).toBe("a@tekinsof.com");
-    expect(ack?.replyTo).toBe("a@tekinsof.com");
+    expect(ack?.from).toBe("xguia@tekinsof.com");
+    expect(ack?.replyTo).toBe("xguia@tekinsof.com");
+    expect(ack?.subject).toBe("Recibimos tu consulta — Tekinsof");
+    expect(ack?.html).toContain("¡Gracias, Uno!");
+    expect(ack?.html).toContain("Xiomara Guia");
+    expect(ack?.html).toContain("Gerente comercial");
+    expect(ack?.html).not.toContain("Vendedora A");
+    expect(ack?.html).toContain("wa.me/51959926642");
     const notice = mailer.outbox.find((m) => m.subject === "Nuevo lead: Uno");
     expect(notice?.from).toBe("notificaciones@tekinsof.com");
     expect(notice?.to).toEqual(["a@tekinsof.com"]);
@@ -120,7 +126,23 @@ describe("handleLeadCreated", () => {
     const result = await handleLeadCreated(db, deps(), id);
     expect(result.ok && result.data.ownerId).toBe("g");
     const ack = mailer.outbox.find((m) => m.to.includes("cinco@prospecto.pe"));
-    expect(ack?.from).toBe("notificaciones@tekinsof.com");
+    expect(ack?.from).toBe("xguia@tekinsof.com");
+    expect(ack?.html).not.toContain("Gerencia");
+  });
+
+  it("entre gerencias, el lead va a Xiomara aunque otra gerencia sea más antigua", async () => {
+    await db.insert(users).values({
+      id: "x",
+      name: "Xiomara Guia",
+      email: "XGuia@tekinsof.com",
+      role: "gerencia",
+      createdAt: new Date("2030-01-01T00:00:00.000Z"),
+    });
+    const id = await webLead("Seis");
+    const result = await handleLeadCreated(db, deps(), id);
+    expect(result.ok && result.data.ownerId).toBe("x");
+    const notice = mailer.outbox.find((m) => m.subject === "Nuevo lead: Seis");
+    expect(notice?.to).toEqual(["XGuia@tekinsof.com"]);
   });
 
   it("un lead inexistente es NOT_FOUND", async () => {

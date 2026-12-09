@@ -1,0 +1,16 @@
+# Never upload secrets, local databases or build output when deploying with the Vercel CLI.
+.env
+.env.*
+!.env.example
+.data
+**/.data
+node_modules
+**/node_modules
+**/.next
+**/.astro
+**/dist
+**/test-results
+**/playwright-report
+*.png
+!apps/**/*.png
+!packages/**/*.png

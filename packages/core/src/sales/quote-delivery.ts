@@ -90,16 +90,18 @@ export async function sendQuote(
   const greeting = quote.contact?.fullName
     ? `Hola ${escapeHtml(quote.contact.fullName)}:`
     : "Hola:";
+  // Clients only ever see the company's commercial contact; the quote owner stays internal.
+  const contact = company.commercialContact;
   const sent = await deps.mailer.send({
-    from: owner.email,
+    from: contact.email,
     to: [to],
-    replyTo: owner.email,
+    replyTo: contact.email,
     subject: `Cotización ${quote.number} — Tekinsof`,
     html: [
       `<p>${greeting}</p>`,
       `<p>Te enviamos adjunta la cotización ${escapeHtml(quote.number)} (versión ${quote.version}).</p>`,
       "<p>Quedamos atentos a tus comentarios.</p>",
-      `<p>Saludos,<br>${escapeHtml(owner.name)}<br>Tekinsof Consulting</p>`,
+      `<p>Saludos,<br>${escapeHtml(contact.name)}<br>${escapeHtml(contact.title)}<br>${company.legalName}</p>`,
     ].join(""),
     attachments: [
       {
