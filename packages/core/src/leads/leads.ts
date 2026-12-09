@@ -1,10 +1,10 @@
-import { and, count, desc, eq, getTableColumns, gt, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { writeAudit } from "../audit/audit.ts";
 import { type Actor, can } from "../auth/permissions.ts";
 import { normalizePhonePe } from "../crm/accounts.ts";
 import type { DbOrTx } from "../db/client.ts";
-import { activities, campaigns, leads, outbox, users } from "../db/schema.ts";
+import { campaigns, leads, outbox } from "../db/schema.ts";
 import { platformFromAttribution, recordTouchpoint } from "../marketing/attribution.ts";
 import { err, ok, type Result, validationError } from "../result.ts";
 import {
@@ -15,8 +15,6 @@ import {
   publicLeadInput,
   text,
 } from "./schemas.ts";
-
-export const PAGE_SIZE = 25;
 
 const invalidPhone = { phone: "Teléfono inválido" };
 function normalizedPhone(raw: string | undefined): Result<string | null> {
@@ -189,63 +187,4 @@ export async function changeLeadStatus(
     });
     return ok({ leadId, status: to });
   });
-}
-
-export type LeadFilters = {
-  status?: string;
-  ownerId?: string;
-  source?: string;
-  campaignId?: string;
-  grade?: string;
-  page?: number;
-};
-
-const leadColumns = {
-  ...getTableColumns(leads),
-  ownerName: users.name,
-  campaignName: campaigns.name,
-  campaignSlug: campaigns.slug,
-};
-
-export async function listLeads(db: DbOrTx, filters: LeadFilters) {
-  const where = and(
-    isNull(leads.deletedAt),
-    filters.status ? eq(leads.status, filters.status) : undefined,
-    filters.ownerId ? eq(leads.ownerId, filters.ownerId) : undefined,
-    filters.source ? eq(leads.source, filters.source) : undefined,
-    filters.campaignId ? eq(leads.campaignId, filters.campaignId) : undefined,
-    filters.grade ? eq(leads.grade, filters.grade) : undefined,
-  );
-  const page = Math.max(1, Math.floor(filters.page ?? 1));
-  const [rows, [total]] = await Promise.all([
-    db
-      .select(leadColumns)
-      .from(leads)
-      .leftJoin(users, eq(leads.ownerId, users.id))
-      .leftJoin(campaigns, eq(leads.campaignId, campaigns.id))
-      .where(where)
-      .orderBy(desc(leads.createdAt))
-      .limit(PAGE_SIZE)
-      .offset((page - 1) * PAGE_SIZE),
-    db.select({ n: count() }).from(leads).where(where),
-  ]);
-  const n = total?.n ?? 0;
-  return { rows, total: n, pageCount: Math.max(1, Math.ceil(n / PAGE_SIZE)) };
-}
-
-export async function getLead(db: DbOrTx, id: string) {
-  if (!z.uuid().safeParse(id).success) return null;
-  const [lead] = await db
-    .select(leadColumns)
-    .from(leads)
-    .leftJoin(users, eq(leads.ownerId, users.id))
-    .leftJoin(campaigns, eq(leads.campaignId, campaigns.id))
-    .where(and(eq(leads.id, id), isNull(leads.deletedAt)));
-  if (!lead) return null;
-  const leadActivities = await db
-    .select()
-    .from(activities)
-    .where(eq(activities.leadId, id))
-    .orderBy(desc(activities.createdAt));
-  return { ...lead, activities: leadActivities };
 }

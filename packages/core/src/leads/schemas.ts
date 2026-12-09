@@ -82,3 +82,16 @@ export const manualLeadInput = z
     source: z.preprocess(blank, z.enum(manualSources).default("whatsapp")),
   })
   .refine(reachable, reachMessage);
+
+// Correcting a lead's contact data from the CRM (typos at intake); status and owner change elsewhere.
+export const editLeadInput = z
+  .object({
+    leadId: z.uuid(),
+    fullName: z.string().trim().min(2, "Indica el nombre").max(120),
+    email: opt(z.email("Correo inválido").trim().toLowerCase()),
+    phone: opt(phone),
+    companyName: opt(text(160)),
+    serviceInterest: opt(kebab),
+    message: opt(text(2000)),
+  })
+  .refine(reachable, reachMessage);

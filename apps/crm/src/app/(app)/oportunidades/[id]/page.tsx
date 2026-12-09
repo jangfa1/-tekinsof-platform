@@ -1,13 +1,17 @@
 import { can } from "@tekinsof/core/auth/permissions";
 import { getDb } from "@tekinsof/core/db/client";
-import { activityTypes, addActivity, completeActivity } from "@tekinsof/core/leads/activities";
-import { closeOpportunity, getOpportunity } from "@tekinsof/core/sales/opportunities";
+import { activityTypes } from "@tekinsof/core/leads/activities";
+import { getOpportunity } from "@tekinsof/core/sales/opportunities";
+import { listAccountOptions } from "@tekinsof/core/sales/opportunity-edit";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { EditableCard } from "@/components/edit-controls";
+import { OpportunityEditForm } from "@/components/opportunities/opportunity-edit-form";
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Textarea } from "@/components/ui";
-import { authorize, requirePermissionPage } from "@/lib/actor";
+import { requirePermissionPage } from "@/lib/actor";
+import { close, editOpportunity, finishActivity, logActivity } from "./actions";
 
 export const metadata: Metadata = { title: "Oportunidad" };
 
@@ -48,60 +52,6 @@ const money = (cents: number, currency: string) =>
 type Params = Promise<{ id: string }>;
 type SearchParams = Promise<Record<string, string | undefined>>;
 
-const str = (formData: FormData, name: string) => String(formData.get(name) ?? "");
-
-function back(id: string, params: Record<string, string>): never {
-  redirect(`/oportunidades/${id}?${new URLSearchParams(params).toString()}`);
-}
-
-function failure(id: string, error: { message: string; fields?: Record<string, string> }): never {
-  const params: Record<string, string> = { error: error.message };
-  for (const [field, message] of Object.entries(error.fields ?? {})) params[`e_${field}`] = message;
-  back(id, params);
-}
-
-async function close(formData: FormData) {
-  "use server";
-  const id = str(formData, "opportunityId");
-  const actor = await authorize("opportunities.read");
-  if (!actor.ok) failure(id, actor.error);
-  const result = await closeOpportunity(getDb(), actor.data, {
-    opportunityId: id,
-    outcome: str(formData, "outcome") as "ganada" | "perdida",
-    lostReason: str(formData, "lostReason"),
-  });
-  if (!result.ok) failure(id, result.error);
-  back(id, { ok: result.data.stage === "ganada" ? "¡Oportunidad ganada!" : "Oportunidad cerrada" });
-}
-
-async function logActivity(formData: FormData) {
-  "use server";
-  const id = str(formData, "opportunityId");
-  const actor = await authorize("opportunities.read");
-  if (!actor.ok) failure(id, actor.error);
-  const due = str(formData, "dueAt");
-  const result = await addActivity(getDb(), actor.data, {
-    opportunityId: id,
-    type: str(formData, "type") as (typeof activityTypes)[number],
-    subject: str(formData, "subject"),
-    notes: str(formData, "notes"),
-    // <input type="datetime-local"> has no zone: it is Lima wall time (UTC−05:00, no DST).
-    dueAt: due ? `${due}:00-05:00` : undefined,
-  });
-  if (!result.ok) failure(id, result.error);
-  back(id, { ok: "Actividad registrada" });
-}
-
-async function finishActivity(formData: FormData) {
-  "use server";
-  const id = str(formData, "opportunityId");
-  const actor = await authorize("opportunities.read");
-  if (!actor.ok) failure(id, actor.error);
-  const result = await completeActivity(getDb(), actor.data, str(formData, "activityId"));
-  if (!result.ok) failure(id, result.error);
-  back(id, { ok: "Actividad completada" });
-}
-
 function Item({ term, children }: { term: string; children: ReactNode }) {
   return (
     <div>
@@ -125,6 +75,10 @@ export default async function OpportunityPage({
   if (!opportunity) notFound();
   const canEdit = can(actor, "opportunities.write_own", { ownerId: opportunity.ownerId });
   const open = !["ganada", "perdida"].includes(opportunity.stage);
+  // Closed opportunities feed the sales figures: only Gerencia corrects them.
+  const canEditData = open ? canEdit : can(actor, "opportunities.write_any");
+  const editing = canEditData && query.editar === "datos";
+  const options = editing ? await listAccountOptions(getDb()) : null;
 
   return (
     <div className="space-y-6">
@@ -150,41 +104,61 @@ export default async function OpportunityPage({
         {query.error ?? query.ok}
       </p>
 
-      <Card title="Datos">
-        <dl className="grid gap-4 sm:grid-cols-3">
-          <Item term="Monto">
-            <span className="tabular-nums">
-              {money(opportunity.amountCents, opportunity.currency)}
-            </span>
-          </Item>
-          <Item term="Empresa">
-            {opportunity.companyId ? (
-              <Link href={`/empresas/${opportunity.companyId}`} className="text-link">
-                {opportunity.companyName}
-              </Link>
+      <EditableCard
+        title="Datos"
+        editing={editing}
+        editHref={canEditData ? `/oportunidades/${opportunity.id}?editar=datos` : undefined}
+      >
+        {editing && options ? (
+          <OpportunityEditForm
+            opportunity={opportunity}
+            companies={options.companies}
+            contacts={options.contacts}
+            action={editOpportunity}
+            errors={query}
+          />
+        ) : (
+          <>
+            <dl className="grid gap-4 sm:grid-cols-3">
+              <Item term="Monto">
+                <span className="tabular-nums">
+                  {money(opportunity.amountCents, opportunity.currency)}
+                </span>
+              </Item>
+              <Item term="Empresa">
+                {opportunity.companyId ? (
+                  <Link href={`/empresas/${opportunity.companyId}`} className="text-link">
+                    {opportunity.companyName}
+                  </Link>
+                ) : null}
+              </Item>
+              <Item term="Contacto">
+                {opportunity.contact
+                  ? [
+                      opportunity.contact.fullName,
+                      opportunity.contact.phone,
+                      opportunity.contact.email,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : null}
+              </Item>
+              <Item term="Dueño">{opportunity.ownerName}</Item>
+              <Item term="Cierre esperado">{opportunity.expectedCloseOn}</Item>
+              <Item term="Lead de origen">
+                {opportunity.leadId ? (
+                  <Link href={`/leads/${opportunity.leadId}`} className="text-link">
+                    Ver lead
+                  </Link>
+                ) : null}
+              </Item>
+            </dl>
+            {opportunity.lostReason ? (
+              <p className="mt-4 text-fg-muted">Motivo de pérdida: {opportunity.lostReason}</p>
             ) : null}
-          </Item>
-          <Item term="Contacto">
-            {opportunity.contact
-              ? [opportunity.contact.fullName, opportunity.contact.phone, opportunity.contact.email]
-                  .filter(Boolean)
-                  .join(" · ")
-              : null}
-          </Item>
-          <Item term="Dueño">{opportunity.ownerName}</Item>
-          <Item term="Cierre esperado">{opportunity.expectedCloseOn}</Item>
-          <Item term="Lead de origen">
-            {opportunity.leadId ? (
-              <Link href={`/leads/${opportunity.leadId}`} className="text-link">
-                Ver lead
-              </Link>
-            ) : null}
-          </Item>
-        </dl>
-        {opportunity.lostReason ? (
-          <p className="mt-4 text-fg-muted">Motivo de pérdida: {opportunity.lostReason}</p>
-        ) : null}
-      </Card>
+          </>
+        )}
+      </EditableCard>
 
       {canEdit && open ? (
         <Card title="Cerrar oportunidad">

@@ -1,7 +1,7 @@
 import { can } from "@tekinsof/core/auth/permissions";
 import { getDb } from "@tekinsof/core/db/client";
 import { companies } from "@tekinsof/core/db/schema";
-import { listLeads } from "@tekinsof/core/leads/leads";
+import { listLeads } from "@tekinsof/core/leads/queries";
 import {
   createOpportunity,
   listOpportunitiesByStage,

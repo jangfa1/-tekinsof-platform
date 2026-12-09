@@ -10,7 +10,7 @@ test.describe.configure({ mode: "serial" });
 
 // A seller with a recognizable name, so Gerencia can pick them in the select.
 async function createSeller(browser: Browser, name: string): Promise<void> {
-  const context = await browser.newContext({ baseURL: "http://localhost:3000" });
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   const res = await context.request.post("/api/auth/sign-up/email", {
     data: {
       name,
@@ -25,7 +25,7 @@ async function createSeller(browser: Browser, name: string): Promise<void> {
 
 // Leads registered by a seller start owned by that seller.
 async function sellerLeads(browser: Browser, names: string[]): Promise<string[]> {
-  const context = await browser.newContext({ baseURL: "http://localhost:3000" });
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   const page = await context.newPage();
   await loginAs(page, "ventas");
   const urls: string[] = [];

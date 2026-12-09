@@ -1,30 +1,32 @@
 import { can } from "@tekinsof/core/auth/permissions";
+import { listServices } from "@tekinsof/core/catalog/services";
 import { getDb } from "@tekinsof/core/db/client";
 import { activityTypes } from "@tekinsof/core/leads/activities";
-import { getLead } from "@tekinsof/core/leads/leads";
+import { getLead } from "@tekinsof/core/leads/queries";
 import { listLeadScores } from "@tekinsof/core/scoring/lead-scoring";
 import type { ScoreReason } from "@tekinsof/core/scoring/rules";
 import { listUsers } from "@tekinsof/core/users/users";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { EditableCard } from "@/components/edit-controls";
+import { sourceLabels } from "@/components/leads/labels";
+import { LeadEditForm } from "@/components/leads/lead-edit-form";
 import { ReassignForm } from "@/components/leads/reassign-form";
 import { GradeBadge, ScoreCard } from "@/components/scoring/score-card";
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Textarea } from "@/components/ui";
 import { requirePermissionPage } from "@/lib/actor";
-import { changeStatus, finishActivity, logActivity, qualifyLead, reassignLead } from "./actions";
+import {
+  changeStatus,
+  finishActivity,
+  logActivity,
+  qualifyLead,
+  reassignLead,
+  updateLead,
+} from "./actions";
 
 export const metadata: Metadata = { title: "Lead" };
 
-const sourceLabels: Record<string, string> = {
-  web_form: "Formulario web",
-  landing: "Landing",
-  whatsapp: "WhatsApp",
-  referral: "Referido",
-  manual: "Manual",
-  event: "Evento",
-  other: "Otro",
-};
 const statusLabels: Record<string, string> = {
   nuevo: "Nuevo",
   contactado: "Contactado",
@@ -61,7 +63,7 @@ function Item({ term, children }: { term: string; children: ReactNode }) {
   return (
     <div>
       <dt className="text-sm text-fg-muted">{term}</dt>
-      <dd className="font-medium">{children || "—"}</dd>
+      <dd className="min-w-0 font-medium break-words">{children || "—"}</dd>
     </div>
   );
 }
@@ -79,11 +81,15 @@ export default async function LeadPage({
   const lead = await getLead(getDb(), id);
   if (!lead) notFound();
   const canAssign = can(actor, "leads.assign");
-  const [[latestScore], users] = await Promise.all([
+  const [[latestScore], users, services] = await Promise.all([
     listLeadScores(getDb(), lead.id),
     canAssign ? listUsers(getDb()) : Promise.resolve([]),
+    listServices(getDb(), { activeOnly: true }),
   ]);
+  const serviceName = (slug: string | null) =>
+    services.find((service) => service.slug === slug)?.name ?? slug;
   const canEdit = can(actor, "leads.update_own", { ownerId: lead.ownerId });
+  const editing = canEdit && query.editar === "datos";
   const options = (nextStatuses[lead.status] ?? []).filter(
     (status) => status !== "nuevo" || can(actor, "leads.update_any"),
   );
@@ -114,24 +120,34 @@ export default async function LeadPage({
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Datos">
-          <dl className="grid gap-4 sm:grid-cols-2">
-            <Item term="Teléfono">{lead.phone}</Item>
-            <Item term="Correo">{lead.email}</Item>
-            <Item term="Empresa">{lead.companyName}</Item>
-            <Item term="Servicio de interés">{lead.serviceInterest}</Item>
-            <Item term="Origen">{sourceLabels[lead.source] ?? lead.source}</Item>
-            <Item term="Dueño">{lead.ownerName ?? "Sin asignar"}</Item>
-            <Item term="Recibido">{dateTime.format(lead.createdAt)}</Item>
-            <Item term="Primer contacto">
-              {lead.firstContactedAt ? dateTime.format(lead.firstContactedAt) : null}
-            </Item>
-          </dl>
-          {lead.message ? <p className="mt-4 whitespace-pre-line">{lead.message}</p> : null}
-          {lead.discardReason ? (
-            <p className="mt-4 text-fg-muted">Motivo de descarte: {lead.discardReason}</p>
-          ) : null}
-        </Card>
+        <EditableCard
+          title="Datos"
+          editing={editing}
+          editHref={canEdit ? `/leads/${lead.id}?editar=datos` : undefined}
+        >
+          {editing ? (
+            <LeadEditForm lead={lead} services={services} action={updateLead} errors={query} />
+          ) : (
+            <>
+              <dl className="grid gap-4 sm:grid-cols-2">
+                <Item term="Teléfono">{lead.phone}</Item>
+                <Item term="Correo">{lead.email}</Item>
+                <Item term="Empresa">{lead.companyName}</Item>
+                <Item term="Servicio de interés">{serviceName(lead.serviceInterest)}</Item>
+                <Item term="Origen">{sourceLabels[lead.source] ?? lead.source}</Item>
+                <Item term="Dueño">{lead.ownerName ?? "Sin asignar"}</Item>
+                <Item term="Recibido">{dateTime.format(lead.createdAt)}</Item>
+                <Item term="Primer contacto">
+                  {lead.firstContactedAt ? dateTime.format(lead.firstContactedAt) : null}
+                </Item>
+              </dl>
+              {lead.message ? <p className="mt-4 whitespace-pre-line">{lead.message}</p> : null}
+              {lead.discardReason ? (
+                <p className="mt-4 text-fg-muted">Motivo de descarte: {lead.discardReason}</p>
+              ) : null}
+            </>
+          )}
+        </EditableCard>
         <Card title="Atribución">
           <dl className="grid gap-4 sm:grid-cols-2">
             <Item term="Campaña">{lead.campaignName ?? lead.utmCampaign}</Item>

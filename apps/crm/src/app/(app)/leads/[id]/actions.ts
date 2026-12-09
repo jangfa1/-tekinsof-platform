@@ -2,6 +2,7 @@
 
 import { getDb } from "@tekinsof/core/db/client";
 import { type activityTypes, addActivity, completeActivity } from "@tekinsof/core/leads/activities";
+import { updateLeadDetails } from "@tekinsof/core/leads/edit";
 import { changeLeadStatus } from "@tekinsof/core/leads/leads";
 import { reassignLeads } from "@tekinsof/core/leads/reassign";
 import { updateLeadQualification } from "@tekinsof/core/scoring/lead-scoring";
@@ -19,8 +20,13 @@ function back(id: string, params: Record<string, string>): never {
   redirect(`/leads/${id}?${new URLSearchParams(params).toString()}`);
 }
 
-function failure(id: string, error: { message: string; fields?: Record<string, string> }): never {
+function failure(
+  id: string,
+  error: { message: string; fields?: Record<string, string> },
+  editing = false,
+): never {
   const params: Record<string, string> = { error: error.message };
+  if (editing) params.editar = "datos";
   for (const [field, message] of Object.entries(error.fields ?? {})) params[`e_${field}`] = message;
   back(id, params);
 }
@@ -99,4 +105,23 @@ export async function reassignLead(formData: FormData) {
     ? ` con ${opportunities} oportunidad${opportunities === 1 ? "" : "es"} y ${quotes} cotización${quotes === 1 ? "" : "es"}`
     : "";
   back(leadId, { ok: `Lead reasignado${extra}` });
+}
+
+export async function updateLead(formData: FormData) {
+  const leadId = str(formData, "leadId");
+  const actor = await authorize("leads.read");
+  if (!actor.ok) failure(leadId, actor.error);
+  const result = await updateLeadDetails(getDb(), actor.data, {
+    leadId,
+    fullName: str(formData, "fullName"),
+    phone: str(formData, "phone"),
+    email: str(formData, "email"),
+    companyName: str(formData, "companyName"),
+    serviceInterest: str(formData, "serviceInterest"),
+    message: str(formData, "message"),
+  });
+  // Errors keep the form open so the person can fix the field.
+  if (!result.ok) failure(leadId, result.error, true);
+  revalidatePath("/leads");
+  back(leadId, { ok: result.data.changed.length ? "Datos actualizados" : "No había cambios" });
 }

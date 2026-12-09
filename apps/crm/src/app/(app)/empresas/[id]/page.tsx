@@ -2,14 +2,18 @@ import { can } from "@tekinsof/core/auth/permissions";
 import { createContact, getCompany, updateCompany } from "@tekinsof/core/crm/accounts";
 import { getDb } from "@tekinsof/core/db/client";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import type { ReactNode } from "react";
+import { CancelLink, EditableCard } from "@/components/edit-controls";
+import { stageLabels } from "@/components/leads/labels";
 import { Badge, Button, Card, EmptyState, Field, Input, Table } from "@/components/ui";
 import { authorize, requirePermissionPage } from "@/lib/actor";
 
 export const metadata: Metadata = { title: "Empresa" };
 
 type Params = Promise<{ id: string }>;
-type SearchParams = Promise<{ ok?: string; error?: string; field?: string }>;
+type SearchParams = Promise<{ ok?: string; error?: string; field?: string; editar?: string }>;
 
 function text(formData: FormData, name: string): string {
   return String(formData.get(name) ?? "");
@@ -19,12 +23,17 @@ function back(id: string, params: Record<string, string>): never {
   redirect(`/empresas/${id}?${new URLSearchParams(params).toString()}`);
 }
 
-function failure(id: string, error: { message: string; fields?: Record<string, string> }): never {
+function failure(
+  id: string,
+  error: { message: string; fields?: Record<string, string> },
+  editing = false,
+): never {
   const field = Object.entries(error.fields ?? {})[0];
-  back(
-    id,
-    field ? { error: error.message, field: `${field[0]}:${field[1]}` } : { error: error.message },
-  );
+  back(id, {
+    error: error.message,
+    ...(field ? { field: `${field[0]}:${field[1]}` } : {}),
+    ...(editing ? { editar: "datos" } : {}),
+  });
 }
 
 async function update(formData: FormData) {
@@ -40,7 +49,7 @@ async function update(formData: FormData) {
     phone: text(formData, "phone"),
     address: text(formData, "address"),
   });
-  if (!result.ok) failure(id, result.error);
+  if (!result.ok) failure(id, result.error, true);
   back(id, { ok: "Empresa actualizada" });
 }
 
@@ -60,6 +69,15 @@ async function addContact(formData: FormData) {
   back(id, { ok: "Contacto agregado" });
 }
 
+function Item({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-sm text-fg-muted">{term}</dt>
+      <dd className="font-medium break-words">{children || "—"}</dd>
+    </div>
+  );
+}
+
 export default async function CompanyPage({
   params,
   searchParams,
@@ -73,6 +91,7 @@ export default async function CompanyPage({
   const company = await getCompany(getDb(), id);
   if (!company) notFound();
   const canWrite = can(actor, "accounts.write");
+  const editing = canWrite && query.editar === "datos";
   const [fieldName, fieldError] = query.field?.split(":") ?? [];
   const fieldErr = (name: string) => (fieldName === name ? fieldError : undefined);
 
@@ -90,10 +109,14 @@ export default async function CompanyPage({
         </p>
       ) : null}
 
-      <Card title="Datos">
-        <form action={update} className="grid gap-4 md:grid-cols-2">
-          <input type="hidden" name="id" value={company.id} />
-          <fieldset disabled={!canWrite} className="contents">
+      <EditableCard
+        title="Datos"
+        editing={editing}
+        editHref={canWrite ? `/empresas/${company.id}?editar=datos` : undefined}
+      >
+        {editing ? (
+          <form action={update} className="grid gap-4 md:grid-cols-2">
+            <input type="hidden" name="id" value={company.id} />
             <Field id="name" label="Razón social" error={fieldErr("name")}>
               <Input name="name" defaultValue={company.name} required />
             </Field>
@@ -112,14 +135,21 @@ export default async function CompanyPage({
             <Field id="address" label="Dirección">
               <Input name="address" defaultValue={company.address ?? ""} />
             </Field>
-          </fieldset>
-          {canWrite ? (
-            <div>
+            <div className="flex flex-wrap items-end gap-3 md:col-span-2">
               <Button type="submit">Guardar cambios</Button>
+              <CancelLink href={`/empresas/${company.id}`} />
             </div>
-          ) : null}
-        </form>
-      </Card>
+          </form>
+        ) : (
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <Item term="RUC">{company.ruc}</Item>
+            <Item term="Rubro">{company.industry}</Item>
+            <Item term="Sitio web">{company.website}</Item>
+            <Item term="Teléfono">{company.phone}</Item>
+            <Item term="Dirección">{company.address}</Item>
+          </dl>
+        )}
+      </EditableCard>
 
       <Card title="Contactos">
         {company.contacts.length === 0 ? (
@@ -130,7 +160,18 @@ export default async function CompanyPage({
             rows={company.contacts}
             rowKey={(row) => row.id}
             columns={[
-              { key: "fullName", label: "Nombre", render: (row) => row.fullName },
+              {
+                key: "fullName",
+                label: "Nombre",
+                render: (row) => (
+                  <Link
+                    href={`/contactos/${row.id}`}
+                    className="font-medium text-link underline-offset-2 hover:underline"
+                  >
+                    {row.fullName}
+                  </Link>
+                ),
+              },
               { key: "jobTitle", label: "Cargo", render: (row) => row.jobTitle ?? "—" },
               { key: "email", label: "Correo", render: (row) => row.email ?? "—" },
               { key: "phone", label: "Teléfono", render: (row) => row.phone ?? "—" },
@@ -170,8 +211,10 @@ export default async function CompanyPage({
           <ul className="space-y-2">
             {company.openOpportunities.map((opportunity) => (
               <li key={opportunity.id} className="flex items-center gap-3">
-                <span>{opportunity.title}</span>
-                <Badge>{opportunity.stage}</Badge>
+                <Link href={`/oportunidades/${opportunity.id}`} className="text-link">
+                  {opportunity.title}
+                </Link>
+                <Badge>{stageLabels[opportunity.stage] ?? opportunity.stage}</Badge>
               </li>
             ))}
           </ul>

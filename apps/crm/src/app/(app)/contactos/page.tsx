@@ -116,7 +116,18 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
           rows={rows}
           rowKey={(row) => row.id}
           columns={[
-            { key: "fullName", label: "Nombre", render: (row) => row.fullName },
+            {
+              key: "fullName",
+              label: "Nombre",
+              render: (row) => (
+                <Link
+                  href={`/contactos/${row.id}`}
+                  className="font-medium text-link underline-offset-2 hover:underline"
+                >
+                  {row.fullName}
+                </Link>
+              ),
+            },
             {
               key: "company",
               label: "Empresa",
